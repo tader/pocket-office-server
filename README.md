@@ -50,3 +50,15 @@ This is a source snapshot of work in progress. Local credentials, databases, dep
 ## CI and release delivery
 
 GitHub Actions checks every branch and pull request. Release Please manages versioned releases and artifact delivery. See [CI/CD, dependency pins, signing, and server images](https://github.com/tader/pocket-office-launcher/blob/main/docs/ci-cd.md).
+
+## Publish an Android update
+
+`server/tools/publish_android_release.py` sends an existing signed APK through the server's manual release API; it does not rebuild or restart the server. Use the same APK published on the launcher's GitHub release. First compare its package, signing certificate and version code with the installed client and current server release.
+
+```sh
+python3 server/tools/publish_android_release.py --apk pocket-office.apk \
+  --version-code 123 --version-name 0.2.0 \
+  --expected-signer <sha256-certificate-fingerprint> --dry-run
+```
+
+To publish, supply `POCKET_ADMIN_PROXY_KEY` and `POCKET_ADMIN_USER` through the private environment, remove `--dry-run`, and add `--server <approved-https-origin>` (or an authenticated loopback tunnel) and `--origin <public-origin>`. Use a fixed `--release-id <uuid>` to retry safely. The tool rejects redirects and checks the server's returned size, version and SHA-256 against the APK. Never commit credentials or administrative endpoints.
