@@ -37,8 +37,8 @@ def inspect_apk(path, package, version_code, version_name, signer):
     if not match or match.groups() != (package, str(version_code), version_name):
         raise ValueError('APK package or version does not match the requested release')
     certificates = subprocess.check_output([build_tool('apksigner'), 'verify', '--print-certs', str(path)], text=True)
-    hashes = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})', certificates)
-    if hashes != [signer.lower()]:
+    hashes = re.findall(r'^(?:Signer #\d+|V[123](?:\.\d+)? Signer):? certificate SHA-256 digest: ([a-fA-F0-9]{64})$', certificates, re.MULTILINE)
+    if not hashes or {value.lower() for value in hashes} != {signer.lower()}:
         raise ValueError('APK signing certificate does not match the expected installed identity')
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     return {'versionCode': version_code, 'versionName': version_name, 'sha256': digest, 'size': path.stat().st_size}

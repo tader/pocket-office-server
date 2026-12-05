@@ -27,6 +27,12 @@ class PublisherTests(unittest.TestCase):
                 with patch.object(publisher.subprocess, 'check_output', side_effect=[outputs[1],signature]):
                     with self.assertRaises(ValueError): publisher.inspect_apk(self.apk, 'nl.tader.pocketoffice', 2, '0.2.0', 'a'*64)
 
+    def test_supported_build_tools_certificate_formats(self):
+        badging="package: name='nl.tader.pocketoffice' versionCode='2' versionName='0.2.0'"
+        for prefix in ['Signer #1', 'V3.0 Signer:']:
+            with patch.object(publisher,'build_tool',side_effect=lambda n:n), patch.object(publisher.subprocess,'check_output',side_effect=[badging,prefix+' certificate SHA-256 digest: '+'a'*64]):
+                self.assertEqual(2,publisher.inspect_apk(self.apk,'nl.tader.pocketoffice',2,'0.2.0','a'*64)['versionCode'])
+
     def test_unsafe_origins_rejected_before_credentials_are_used(self):
         for server in ['http://example.invalid','https://user:pass@example.invalid','https://example.invalid/path','https://example.invalid?token=secret']:
             with self.assertRaises(ValueError): publisher.publish(server, server, '12345678-1234-1234-1234-123456789abc',self.apk,self.receipt)
