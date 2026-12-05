@@ -1,0 +1,11 @@
+services:
+  pocket:
+    build: .
+    ports: ["127.0.0.1:8788:8788"]
+    environment:
+      POCKET_DEVICE_TOKEN: ${POCKET_DEVICE_TOKEN:?Set a device token}
+      SWITCHBOARD_URL: ${SWITCHBOARD_URL:-}
+      SWITCHBOARD_TOKEN: ${SWITCHBOARD_TOKEN:-}
+    volumes: ["pocket-data:/data"]
+volumes:
+  pocket-data:

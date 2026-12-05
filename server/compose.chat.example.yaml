@@ -1,0 +1,7 @@
+# Use together with compose.example.yaml after creating chat-sources.json.
+services:
+  pocket:
+    environment:
+      POCKET_CHAT_SOURCES: /config/chat-sources.json
+    volumes:
+      - ./chat-sources.json:/config/chat-sources.json:ro

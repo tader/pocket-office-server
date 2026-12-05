@@ -1,0 +1,43 @@
+[
+  {
+    "id": "example-messaging",
+    "label": "Chat / privé",
+    "kind": "human",
+    "connection": "REPLACE_WITH_MESSAGING_CONNECTION_ID",
+    "contract": true,
+    "enabled": false,
+    "allowSend": false
+  },
+  {
+    "id": "example-agent-work",
+    "label": "Agent/Werk",
+    "kind": "agent",
+    "connection": "REPLACE_WITH_SWITCHBOARD_CONNECTION_ID",
+    "listOperation": "REPLACE_WITH_DISCOVER_OPERATION",
+    "listArguments": {
+      "profile": "work"
+    },
+    "conversationsPointer": "/sessions",
+    "conversationIdField": "id",
+    "conversationTitleField": "title",
+    "readOperation": "REPLACE_WITH_HISTORY_OPERATION",
+    "readArguments": {
+      "profile": "work"
+    },
+    "sendOperation": "REPLACE_WITH_SEND_OPERATION",
+    "sendArguments": {
+      "profile": "work"
+    },
+    "interruptOperation": "REPLACE_WITH_INTERRUPT_OPERATION",
+    "interruptArguments": {
+      "profile": "work"
+    },
+    "targetArgument": "sessionId",
+    "textArgument": "text",
+    "messagesPointer": "/messages",
+    "messageIdField": "id",
+    "messageTextField": "text",
+    "messageAuthorField": "author",
+    "messageCreatedField": "created"
+  }
+]

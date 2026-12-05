@@ -1,0 +1,12 @@
+name: pocket-context
+version: 0.1.0
+description: Session-bound Pocket context proposals and receipts; device confirmation executes changes.
+provides_tools:
+  - pocket_context_get
+  - pocket_context_prepare_email_reply
+  - pocket_context_prepare_email_archive
+  - pocket_context_prepare_calendar_create
+  - pocket_context_prepare_chat_reply
+  - pocket_context_prepare_word_replace
+  - pocket_context_prepare_sheet_update
+  - pocket_context_proposal_status

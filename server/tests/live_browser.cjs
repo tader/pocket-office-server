@@ -1,0 +1,27 @@
+const {chromium}=require('/tmp/gemini-web-test/node_modules/playwright');
+const assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const context=await browser.newContext({viewport:{width:1440,height:960},extraHTTPHeaders:{'Remote-User':'example-user','X-Gemini-Proxy-Key':process.env.PROXY_KEY}});
+ const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const api=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch('/admin/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Gemini-Request':'1'}:{},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error(await r.text());return r.json()},{path,body});
+ await page.goto(process.env.TEST_URL);await page.getByRole('heading',{name:'Documenten',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Synchronisatie',exact:true}).click();await page.getByRole('button',{name:'Agenda toevoegen'}).click();
+ await page.getByRole('heading',{name:'Agendasynchronisatie instellen'}).waitFor();
+ await page.getByRole('combobox',{name:'Kalender',exact:true}).selectOption('cal');
+ assert.equal(await page.getByRole('combobox',{name:'Aanbieder',exact:true}).count(),0);
+ await page.getByRole('textbox',{name:'Naam',exact:true}).fill('Generic calendar');
+ await page.screenshot({path:process.env.SHOT_DIR+'/calendar-contract-editor.png',fullPage:true});
+ await page.getByRole('button',{name:'Bewaren (Ctrl+Enter)',exact:true}).click();await page.getByRole('heading',{name:'Generic calendar',exact:true}).waitFor();
+ const panel=page.locator('article').filter({has:page.getByRole('heading',{name:'Generic calendar',exact:true})});await panel.getByRole('button',{name:'Nu importeren'}).click();
+ await page.getByRole('button',{name:'Documenten',exact:true}).click();await page.bringToFront();
+ await api('entities',{id:'live-browser-doc',kind:'word',revision:0,payload:{title:'Live incoming document',body:{text:'Incoming text'}},opId:'live-browser-create'});
+ await page.getByRole('heading',{name:'Live incoming document',exact:true}).waitFor({timeout:10000});
+ await page.keyboard.press('Control+Alt+f');await page.locator('#feedback-text').fill('UNSAVED feedback remains');
+ const cursor=await page.evaluate(()=>liveCursor);
+ await api('entities',{id:'live-browser-doc-2',kind:'word',revision:0,payload:{title:'Second live incoming',body:{text:'More'}},opId:'live-browser-create-2'});
+ await page.waitForFunction(c=>liveCursor>c,cursor);
+ assert.equal(await page.locator('#feedback-text').inputValue(),'UNSAVED feedback remains');assert.equal(await page.locator('#feedback-compose').isVisible(),true);
+ await page.keyboard.press('Escape');await page.getByRole('heading',{name:'Second live incoming',exact:true}).waitFor({timeout:10000});
+ assert.deepEqual(errors,[]);console.log('PASS: generic Calendar choices/import, live document invalidation and unsaved modal draft preservation');await browser.close();
+})().catch(e=>{console.error(e);process.exit(1)});

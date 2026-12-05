@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS context_agent_sessions(id TEXT PRIMARY KEY,op TEXT NOT NULL UNIQUE,input TEXT NOT NULL,capture TEXT NOT NULL,digest TEXT NOT NULL,source TEXT NOT NULL,fence TEXT NOT NULL,status TEXT NOT NULL,receipt TEXT,created INTEGER NOT NULL,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS context_agent_proposals(id TEXT PRIMARY KEY,session TEXT NOT NULL,tool_call TEXT NOT NULL,input TEXT NOT NULL,value TEXT NOT NULL,confirm_op TEXT UNIQUE,confirm_input TEXT,created INTEGER NOT NULL,UNIQUE(session,tool_call));
+CREATE INDEX IF NOT EXISTS context_agent_proposal_page ON context_agent_proposals(session);

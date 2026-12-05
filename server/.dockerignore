@@ -1,0 +1,8 @@
+target
+*.sqlite*
+.env
+
+data/
+.data/
+.env*
+backups/
