@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "d180362dcbc567679438f3863e9884f6cfaedcef",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "version-file": "VERSION",
+      "include-component-in-tag": false,
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "server/Cargo.toml"
+        },
+        {
+          "type": "generic",
+          "path": "server/Cargo.lock"
+        }
+      ]
+    }
+  }
+}

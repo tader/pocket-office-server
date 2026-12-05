@@ -46,3 +46,7 @@ Most tests use temporary databases, generated or synthetic credentials and local
 The Android UI toolkit, shared native core, feature modules and launcher live in separate repositories linked from the launcher README. Clone `pocket-office-core` beside this repository for native/server integration checks. Configure `POCKET_ANDROID_ROOT` for tests that require the assembled Android sources.
 
 This is a source snapshot of work in progress. Local credentials, databases, deployment configuration, logs and screenshots are excluded.
+
+## CI and release delivery
+
+GitHub Actions checks every branch and pull request. Release Please manages versioned releases and artifact delivery. See [CI/CD, dependency pins, signing, and server images](https://github.com/tader/pocket-office-launcher/blob/main/docs/ci-cd.md).

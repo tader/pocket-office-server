@@ -1,0 +1,58 @@
+name: CI
+'on':
+  push:
+    branches:
+    - '**'
+  pull_request: null
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Expected release PR commit
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Verify dispatched revision
+      if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != ''
+      env:
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+      run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+      with:
+        toolchain: stable
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - run: bash .github/scripts/check.sh
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+      with:
+        context: server
+        load: true
+        tags: pocket-server:dev
+        build-args: POCKET_BUILD_COMMIT=${{ github.sha }}
+        cache-from: type=gha,scope=server-amd64
+        cache-to: type=gha,scope=server-amd64,mode=max
+    - run: python3 server/tests/docker_smoke.py
+  image:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    uses: ./.github/workflows/docker.yml
+    with:
+      ref: ${{ github.sha }}
+      validated: true
+    permissions:
+      contents: read
+      packages: write
