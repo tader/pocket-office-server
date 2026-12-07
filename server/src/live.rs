@@ -85,6 +85,7 @@ fn state(c: &Config) -> Result<Json<Value>> {
 }
 pub async fn device_state(State(c): State<Arc<Config>>, h: HeaderMap) -> Result<Json<Value>> {
     check(&c, &h)?;
+    crate::chat::dataset_check(&h,&c)?;
     state(&c)
 }
 pub async fn admin_state(State(c): State<Arc<Config>>) -> Result<Json<Value>> {

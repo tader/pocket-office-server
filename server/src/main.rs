@@ -109,7 +109,7 @@ async fn capabilities(
         pocket_server::archive::identity(&pocket_server::open(&c.db).map_err(admin::error)?)
             .map_err(admin::error)?;
     let bridge_ready = std::env::var("POCKET_CONTEXT_TOOL_TOKEN").is_ok_and(|token| token.len() >= 16);
-    let mut result = serde_json::json!({"dataset":identity,"email":true,"feedbackBacklog":true,"feedbackSprintProtocol":1,"feedbackSprintArchive":true,"officeSync":true,"documentCheckpoints":true,"calendarAppearance":true,"agendaViewSets":true,"agendaDocumentLocations":true,"agendaDocumentMembership":true,"protocol":1,"agendaAnnotations":true,"liveSync":true,"activeChatProtocol":1,"hermesProtocol":1,"calendarCommands":true,"calendarWriteProtocol":1,"contextAgentProtocol":1,"contextAgentTools":bridge_ready});
+    let mut result = serde_json::json!({"dataset":identity,"email":true,"feedbackBacklog":true,"feedbackSprintProtocol":1,"feedbackSprintArchive":true,"officeSync":true,"documentCheckpoints":true,"calendarAppearance":true,"agendaViewSets":true,"agendaDocumentLocations":true,"agendaDocumentMembership":true,"protocol":1,"agendaAnnotations":true,"liveSync":true,"activeChatProtocol":1,"hermesProtocol":1,"humanChatBrokerProtocol":1,"calendarCommands":true,"calendarWriteProtocol":1,"contextAgentProtocol":1,"contextAgentTools":bridge_ready});
     result.as_object_mut().unwrap().extend(
         feedback_http::capability_fields()
             .as_object()
@@ -356,6 +356,8 @@ async fn main() {
             post(chat::interrupt),
         )
         .route("/v1/chat/conversations", get(chat::list).post(chat::create))
+        .route("/v1/chat/human-conversations", get(chat::human_list))
+        .route("/v1/chat/human-conversations/{id}", get(chat::human_get))
         .route("/v1/chat/messages", post(chat::send))
         .route("/v1/chat/reactions", post(chat::react))
         .route("/v1/chat/conversations/{id}/reaction-capability", get(chat::reaction_capability))

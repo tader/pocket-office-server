@@ -62,3 +62,9 @@ python3 server/tools/publish_android_release.py --apk pocket-office.apk \
 ```
 
 To publish, supply `POCKET_ADMIN_PROXY_KEY` and `POCKET_ADMIN_USER` through the private environment, remove `--dry-run`, and add `--server <approved-https-origin>` (or an authenticated loopback tunnel) and `--origin <public-origin>`. Use a fixed `--release-id <uuid>` to retry safely. The tool rejects redirects and checks the server's returned size, version and SHA-256 against the APK. Never commit credentials or administrative endpoints.
+
+## Human Chat broker compatibility
+
+The server advertises `humanChatBrokerProtocol=1`. Core uses the bounded, human-only `/v1/chat/human-conversations` cursor index and scoped `/v1/chat/human-conversations/{id}` lookup to validate Chat operations without loading a mixed human/agent directory. Caller authentication remains the normal device token, retained in Core. Chat never receives that token.
+
+Core supplies `X-Pocket-Dataset` and `X-Pocket-Generation` on broker requests. Both must match the current archive identity or the request fails with `chat_dataset_changed` before dispatch. Clients which omit both retain their existing behavior. This is a compatibility requirement for the new broker, not a separately scoped server credential.
