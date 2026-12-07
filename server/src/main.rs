@@ -13,6 +13,7 @@ mod context_agent;
 mod email;
 mod feedback_http;
 mod live;
+mod store;
 mod upstream;
 use axum::{
     extract::State,
@@ -317,6 +318,8 @@ async fn main() {
         .route("/v1/sprint-worker/runs/{id}/integration-head", get(feedback_http::worker_get_integration_head).post(feedback_http::worker_integration_head))
         .route("/v1/sprint-worker/build-identity", get(build_identity))
         .route("/v1/sprint-worker/runs/{id}/release", post(apk_http::publish).layer(axum::extract::DefaultBodyLimit::max(pocket_server::apk_release::MAX_APK)))
+        .route("/v1/store/catalog", get(store::catalog))
+        .layer(axum::Extension(Arc::new(store::Store::new())))
         .route("/v1/releases/latest", get(apk_http::latest))
         .route("/v1/releases/{version}/apk", get(apk_http::download))
         .route("/v1/sprint-worker/runs/{id}/planning-context", get(feedback_http::worker_planning_context))
