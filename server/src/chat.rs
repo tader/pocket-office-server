@@ -600,7 +600,8 @@ pub async fn messages(
     let conv = conversation(&db(&c)?, &id)?;
     let s = source(conv["sourceId"].as_str().unwrap())?;
     human_source_condition(&h,&s)?;
-    if s["enabled"]==false{return Err((StatusCode::FORBIDDEN,"chat_source_unavailable".into()))}
+    // Shared Messaging preserves its own disabled-source conflict before provider I/O.
+    if s["enabled"]==false&&s["contract"]!=true{return Err((StatusCode::FORBIDDEN,"chat_source_unavailable".into()))}
     if agent::is_source(&s) { return Err((StatusCode::CONFLICT,"use_hermes_agent_history_api".into())); }
     if s["contract"] == true {
         return crate::common_chat::messages(&c, &s, &conv, &q)
@@ -781,6 +782,11 @@ mod human_broker_index_tests {
    assert_eq!("chat_human_source_changed",create(State(config.clone()),h.clone(),Json(json!({"sourceId":"people","target":"target"}))).await.unwrap_err().1);
    assert_eq!("chat_human_source_changed",discover(State(config.clone()),h.clone(),Path("people".into()),Query(serde_json::from_value(json!({})).unwrap())).await.unwrap_err().1);
   }
+  std::fs::write(&file,json!([{"id":"people","connection":"trusted","kind":"human","label":"Disabled legacy reader","enabled":false,"readOperation":"must-not-read"}]).to_string()).unwrap();
+  db(&config).unwrap().execute("INSERT INTO chat_conversations VALUES('disabled-legacy','people','target','Disabled')",[]).unwrap();
+  let mut legacy_headers=h.clone();legacy_headers.remove("x-pocket-human-source");legacy_headers.remove("x-pocket-human-connection");
+  assert_eq!((StatusCode::FORBIDDEN,"chat_source_unavailable".into()),messages(State(config.clone()),legacy_headers,Path("disabled-legacy".into()),Query(serde_json::from_value(json!({})).unwrap())).await.unwrap_err());
+  assert_eq!((StatusCode::FORBIDDEN,"chat_human_source_changed".into()),messages(State(config.clone()),h.clone(),Path("disabled-legacy".into()),Query(serde_json::from_value(json!({})).unwrap())).await.unwrap_err());
   let database=pocket_server::open(&config.db).unwrap();let identity=pocket_server::archive::identity(&database).unwrap();
   h.insert("x-pocket-dataset",identity["datasetId"].as_str().unwrap().parse().unwrap());h.insert("x-pocket-generation",identity["generation"].as_str().unwrap().parse().unwrap());
   database.execute("UPDATE dataset_state SET value=? WHERE key='generation'",[uuid::Uuid::new_v4().to_string()]).unwrap();

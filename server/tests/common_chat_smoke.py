@@ -53,9 +53,10 @@ with tempfile.TemporaryDirectory()as tmp:
  url=f'http://127.0.0.1:{port}';db=tmp+'/db.sqlite';source={'id':'common-source','connection':'common','kind':'human','label':'Any service','contract':True,'enabled':True,'allowSend':False}
  sources=pathlib.Path(tmp)/'sources.json';sources.write_text(json.dumps([source]))
  env=dict(os.environ,POCKET_DB=db,POCKET_LISTEN=f'127.0.0.1:{port}',POCKET_DEVICE_TOKEN='x'*32,POCKET_CHAT_SOURCES=str(sources),POCKET_ADMIN_PROXY_KEY='p'*32,POCKET_ADMIN_USERS='example-user',POCKET_PUBLIC_URL=url,SWITCHBOARD_URL=f'http://127.0.0.1:{mock.server_port}',SWITCHBOARD_TOKEN='fixture')
- def request(path,body=None):
+ def request(path,body=None,extra_headers=None):
   headers={'Content-Type':'application/json','Authorization':'Bearer '+'x'*32}
   if path.startswith('/admin/'):headers.update({'Remote-User':'example-user','X-Gemini-Proxy-Key':'p'*32,'X-Gemini-Request':'1','Origin':url})
+  if extra_headers:headers.update(extra_headers)
   req=urllib.request.Request(url+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
   try:
    with urllib.request.urlopen(req,timeout=5)as r:return r.status,json.load(r)
@@ -121,7 +122,19 @@ with tempfile.TemporaryDirectory()as tmp:
   # Identity and transport cannot be silently reassigned once a conversation exists.
   assert request('/admin/chat-sources',{'sources':[dict(source,contract=False)]})[0]==400
   source['enabled']=False;assert request('/admin/chat-sources',{'sources':[source]})[0]==200
-  assert request(history)[0]==409
+  before=len(Mock.calls)
+  denied=request(history);assert denied==(409,'Source is disabled'),denied
+  assert len(Mock.calls)==before,'A disabled shared source must not call its provider reader'
+  cached=request('/v1/chat/human-conversations')[1]['conversations']
+  assert next(c for c in cached if c['id']==conv['id'])['enabled'] is False
+  assert len(Mock.calls)==before,'The disabled directory row is cached, not a provider read'
+  # The narrow broker's final source and dataset guards still run before that handler.
+  scoped={'X-Pocket-Human-Source':source['id'],'X-Pocket-Human-Connection':source['connection']}
+  denied=request(history,extra_headers=scoped);assert denied==(403,'chat_human_source_changed'),denied
+  identity=request('/v1/capabilities')[1]['dataset']
+  stale=dict(scoped,**{'X-Pocket-Dataset':identity['datasetId'],'X-Pocket-Generation':str(uuid.uuid4())})
+  denied=request(history,extra_headers=stale);assert denied==(409,'chat_dataset_changed'),denied
+  assert len(Mock.calls)==before,'Final source/dataset refusals must perform zero provider calls'
   assert request('/v1/chat/messages',dict(write,opId=str(uuid.uuid4())))[0]==409
   before=len(Mock.calls);assert request('/v1/chat/messages',write)[1]==result[1];assert len(Mock.calls)==before
   p.terminate();p.wait();p=start()
