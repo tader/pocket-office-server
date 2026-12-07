@@ -72,10 +72,21 @@ pub(crate) fn validate_sources(sources: &[Value]) -> Result<()> {
 
 fn check(h: &HeaderMap, c: &Config) -> Result<()> {
     if authorized(h, c) {
-        if h.contains_key("x-pocket-dataset")||h.contains_key("x-pocket-generation"){let identity=pocket_server::archive::identity(&pocket_server::open(&c.db).map_err(fail)?).map_err(fail)?;dataset_condition(h,&identity)}else{Ok(())}
+        dataset_check(h,c)
     } else {
         Err((StatusCode::UNAUTHORIZED, "Unauthorized".into()))
     }
+}
+/// Shared by the device live-state endpoint as well as typed chat operations.
+pub(crate) fn dataset_check(h:&HeaderMap,c:&Config)->Result<()> {
+ if h.contains_key("x-pocket-dataset")||h.contains_key("x-pocket-generation") {let identity=pocket_server::archive::identity(&pocket_server::open(&c.db).map_err(fail)?).map_err(fail)?;dataset_condition(h,&identity)}else{Ok(())}
+}
+/// A broker source snapshot cannot acquire Agent authority or a different connection at dispatch.
+fn human_source_condition(h:&HeaderMap,s:&Value)->Result<()> {
+ let source=h.get("x-pocket-human-source");let connection=h.get("x-pocket-human-connection");
+ if source.is_none()&&connection.is_none(){return Ok(())}
+ if s["kind"]!="human"||agent::is_source(s)||source.and_then(|v|v.to_str().ok())!=s["id"].as_str()||connection.and_then(|v|v.to_str().ok())!=s["connection"].as_str(){return Err((StatusCode::FORBIDDEN,"chat_human_source_changed".into()))}
+ Ok(())
 }
 /// Optional for legacy clients; the human broker supplies both on every scoped request.
 fn dataset_condition(h:&HeaderMap,identity:&Value)->Result<()> {
@@ -182,6 +193,7 @@ pub async fn active_interest(
         .ok_or_else(|| fail("Invalid sequence"))?;
     let target = if let Some(id) = v["conversationId"].as_str() {
         let conv = conversation(&db(&c)?, id)?;
+        human_source_condition(&h,&source(conv["sourceId"].as_str().ok_or_else(||fail("Missing source"))?)?)?;
         if conv["contract"] != true || conv["enabled"] != true {
             return Err(fail("Not an enabled common Messaging conversation"));
         }
@@ -332,7 +344,9 @@ pub async fn list(State(c): State<Arc<Config>>, h: HeaderMap) -> Result<Json<Val
 /// Core's human broker authorizes one conversation without loading the mixed directory.
 pub async fn human_get(State(c):State<Arc<Config>>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>> {
     check(&h,&c)?;
-    let value=conversation(&db(&c)?,&id)?;
+    let database=db(&c)?;
+    if !database.query_row("SELECT EXISTS(SELECT 1 FROM chat_conversations WHERE id=?)",[&id],|row|row.get::<_,bool>(0)).map_err(fail)? {return Err((StatusCode::NOT_FOUND,"chat_conversation_denied".into()))}
+    let value=conversation(&database,&id)?;
     if value["kind"]!="human" { return Err((StatusCode::FORBIDDEN,"human_conversation_required".into())); }
     Ok(Json(value))
 }
@@ -371,6 +385,7 @@ pub async fn create(
         .as_str()
         .ok_or_else(|| fail("Missing source"))?;
     let s = source(src)?;
+    human_source_condition(&h,&s)?;
     let target = v["target"]
         .as_str()
         .filter(|s| !s.trim().is_empty() && s.len() < 1024)
@@ -434,6 +449,7 @@ pub async fn reaction_capability(State(c):State<Arc<Config>>,h:HeaderMap,Path(id
     check(&h,&c)?;
     let conv=conversation(&db(&c)?,&id)?;
     let selected=source(conv["sourceId"].as_str().ok_or_else(||fail("Missing source"))?)?;
+    human_source_condition(&h,&selected)?;
     if agent::is_source(&selected)||selected["contract"]!=true||selected["enabled"]==false||selected["allowSend"]!=true||conv["enabled"]==false{return Ok(Json(json!({"available":false}))) }
     let conn=selected["connection"].as_str().ok_or_else(||fail("Missing connection"))?;
     let descriptor=crate::contracts::request(&c,reqwest::Method::GET,&format!("/api/connections/{}/contracts/v1",crate::contracts::reference(conn)),None).await?;
@@ -453,6 +469,7 @@ pub async fn react(State(c):State<Arc<Config>>,h:HeaderMap,Json(v):Json<Value>)-
     let remove=v["remove"].as_bool().ok_or_else(||fail("Missing reaction intent"))?;
     let conv=conversation(&db(&c)?,id)?;
     let selected=source(conv["sourceId"].as_str().ok_or_else(||fail("Missing source"))?)?;
+    human_source_condition(&h,&selected)?;
     if agent::is_source(&selected)||selected["contract"]!=true||selected["enabled"]==false||selected["allowSend"]!=true||conv["enabled"]==false {return Err((StatusCode::FORBIDDEN,"Reaction unavailable for this source".into()))}
     let args=json!({"conversationId":conv["target"],"messageId":message,"emoji":emoji,"remove":remove});
     let fingerprint=json!({"localConversation":id,"source":selected["id"],"connection":selected["connection"],"arguments":args}).to_string();
@@ -502,6 +519,7 @@ pub async fn send(
         .to_owned();
     let conv = conversation(&db(&c)?, &id)?;
     let selected_source = source(conv["sourceId"].as_str().unwrap())?;
+    human_source_condition(&h,&selected_source)?;
     if agent::is_source(&selected_source) { return Err((StatusCode::CONFLICT,"use_hermes_agent_run_api".into())); }
     if selected_source["contract"] == true {
         return crate::common_chat::send(&c, &selected_source, &conv, &v, &op, &text)
@@ -538,7 +556,7 @@ pub async fn send(
         .map_err(fail)?;
         tx.commit().map_err(fail)?;
     }
-    let s = source(conv["sourceId"].as_str().unwrap())?;
+    let s = selected_source;
     let mut args = s["sendArguments"].as_object().cloned().unwrap_or_default();
     args.insert(
         s["targetArgument"]
@@ -581,6 +599,7 @@ pub async fn messages(
     check(&h, &c)?;
     let conv = conversation(&db(&c)?, &id)?;
     let s = source(conv["sourceId"].as_str().unwrap())?;
+    human_source_condition(&h,&s)?;
     if agent::is_source(&s) { return Err((StatusCode::CONFLICT,"use_hermes_agent_history_api".into())); }
     if s["contract"] == true {
         return crate::common_chat::messages(&c, &s, &conv, &q)
@@ -629,6 +648,7 @@ pub async fn discover(
 ) -> Result<Json<Value>> {
     check(&h, &c)?;
     let s = source(&id)?;
+    human_source_condition(&h,&s)?;
     if agent::is_source(&s) {
         q.legacy()?;
         let page=agent::sessions(&c,&id,0,50).await.map_err(agent::chat_error)?;
@@ -696,6 +716,7 @@ pub async fn threads(
     check(&h, &c)?;
     let conv = conversation(&db(&c)?, &id)?;
     let s = source(conv["sourceId"].as_str().unwrap())?;
+    human_source_condition(&h,&s)?;
     if s["contract"] != true {
         return Err(fail("This source does not support common threads"));
     }
@@ -712,6 +733,7 @@ pub async fn interrupt(
     check(&h, &c)?;
     let conv = conversation(&db(&c)?, &id)?;
     let s = source(conv["sourceId"].as_str().unwrap())?;
+    human_source_condition(&h,&s)?;
     if agent::is_source(&s) { return Err((StatusCode::CONFLICT,"use_hermes_agent_run_action_api".into())); }
     if s["kind"] != "agent" {
         return Err(fail("This conversation is not an agent session"));
@@ -744,4 +766,24 @@ mod human_broker_index_tests {
  fn stale_or_partial_dataset_conditions_fail_before_chat_dispatch(){let identity=json!({"datasetId":"dataset","generation":"current"});let mut h=HeaderMap::new();assert!(dataset_condition(&h,&identity).is_ok());h.insert("x-pocket-dataset","dataset".parse().unwrap());assert!(dataset_condition(&h,&identity).is_err());h.insert("x-pocket-generation","current".parse().unwrap());assert!(dataset_condition(&h,&identity).is_ok());h.insert("x-pocket-generation","restored".parse().unwrap());assert_eq!(StatusCode::CONFLICT,dataset_condition(&h,&identity).unwrap_err().0);}
  #[test]
  fn source_ids_are_bound_parameters(){let db=Connection::open_in_memory().unwrap();db.execute_batch("CREATE TABLE chat_conversations(id TEXT,source TEXT);INSERT INTO chat_conversations VALUES('one','human')").unwrap();assert!(human_index(&db,&["human') OR 1=1 --".into()],i64::MAX).unwrap().is_empty());}
+ #[tokio::test]
+ async fn final_handlers_reject_a_changed_human_source_and_live_state_checks_generation(){
+  let _serial=SOURCE_TEST_LOCK.lock().await;
+  let dir=std::env::temp_dir().join(format!("human-broker-{}",uuid::Uuid::new_v4()));std::fs::create_dir(&dir).unwrap();let file=dir.join("sources.json");
+  struct Cleanup{dir:std::path::PathBuf,old:Option<std::ffi::OsString>}
+  impl Drop for Cleanup{fn drop(&mut self){match &self.old{Some(v)=>std::env::set_var("POCKET_CHAT_SOURCES",v),None=>std::env::remove_var("POCKET_CHAT_SOURCES")};let _=std::fs::remove_dir_all(&self.dir);}}
+  let _cleanup=Cleanup{dir:dir.clone(),old:std::env::var_os("POCKET_CHAT_SOURCES")};std::env::set_var("POCKET_CHAT_SOURCES",&file);
+  let config=Arc::new(Config{admin_proxy_key:String::new(),admin_users:vec![],public_url:String::new(),calendar_lock:tokio::sync::Mutex::new(()),live:crate::live::Runtime::new(),db:dir.join("fixture.sqlite").to_string_lossy().into_owned(),key:"fixture".into(),sprint_worker_key:String::new(),switchboard:String::new(),switchboard_token:String::new()});
+  let mut h=HeaderMap::new();h.insert("authorization","Bearer fixture".parse().unwrap());h.insert("x-pocket-human-source","people".parse().unwrap());h.insert("x-pocket-human-connection","trusted".parse().unwrap());
+  for changed in [json!({"id":"people","connection":"other","kind":"human","label":"Changed"}),json!({"id":"people","connection":"trusted","kind":"agent","label":"Agent","transport":"hermes-rest-v1","profile":"pda","backendId":"fixture"})]{
+   std::fs::write(&file,json!([changed]).to_string()).unwrap();
+   assert_eq!("chat_human_source_changed",create(State(config.clone()),h.clone(),Json(json!({"sourceId":"people","target":"target"}))).await.unwrap_err().1);
+   assert_eq!("chat_human_source_changed",discover(State(config.clone()),h.clone(),Path("people".into()),Query(serde_json::from_value(json!({})).unwrap())).await.unwrap_err().1);
+  }
+  let database=pocket_server::open(&config.db).unwrap();let identity=pocket_server::archive::identity(&database).unwrap();
+  h.insert("x-pocket-dataset",identity["datasetId"].as_str().unwrap().parse().unwrap());h.insert("x-pocket-generation",identity["generation"].as_str().unwrap().parse().unwrap());
+  database.execute("UPDATE dataset_state SET value=? WHERE key='generation'",[uuid::Uuid::new_v4().to_string()]).unwrap();
+  assert_eq!(StatusCode::CONFLICT,crate::live::device_state(State(config),h).await.unwrap_err().0);
+ }
+
 }
