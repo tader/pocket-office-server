@@ -72,10 +72,17 @@ pub(crate) fn validate_sources(sources: &[Value]) -> Result<()> {
 
 fn check(h: &HeaderMap, c: &Config) -> Result<()> {
     if authorized(h, c) {
-        Ok(())
+        if h.contains_key("x-pocket-dataset")||h.contains_key("x-pocket-generation"){let identity=pocket_server::archive::identity(&pocket_server::open(&c.db).map_err(fail)?).map_err(fail)?;dataset_condition(h,&identity)}else{Ok(())}
     } else {
         Err((StatusCode::UNAUTHORIZED, "Unauthorized".into()))
     }
+}
+/// Optional for legacy clients; the human broker supplies both on every scoped request.
+fn dataset_condition(h:&HeaderMap,identity:&Value)->Result<()> {
+ let dataset=h.get("x-pocket-dataset");let generation=h.get("x-pocket-generation");
+ if dataset.is_none()&&generation.is_none(){return Ok(())}
+ if dataset.and_then(|v|v.to_str().ok())!=identity["datasetId"].as_str()||generation.and_then(|v|v.to_str().ok())!=identity["generation"].as_str(){return Err((StatusCode::CONFLICT,"chat_dataset_changed".into()))}
+ Ok(())
 }
 fn public(s: &Value) -> Value {
     json!({"id":s["id"],"label":s["label"],"kind":s["kind"],"connectionId":s["connection"],"contract":s["contract"]==true,"enabled":s["enabled"]!=false,"canSend":if agent::is_source(s){s["allowSend"]==true}else{s["contract"]!=true||s["allowSend"]==true},"transport":s["transport"],"profile":s["profile"],"backendId":s["backendId"]})
@@ -321,6 +328,39 @@ pub async fn list(State(c): State<Arc<Config>>, h: HeaderMap) -> Result<Json<Val
         json!({"conversations":ids.iter().map(|id|conversation(&db,id)).collect::<Result<Vec<_>>>()?}),
     ))
 }
+
+/// Core's human broker authorizes one conversation without loading the mixed directory.
+pub async fn human_get(State(c):State<Arc<Config>>,h:HeaderMap,Path(id):Path<String>)->Result<Json<Value>> {
+    check(&h,&c)?;
+    let value=conversation(&db(&c)?,&id)?;
+    if value["kind"]!="human" { return Err((StatusCode::FORBIDDEN,"human_conversation_required".into())); }
+    Ok(Json(value))
+}
+#[derive(serde::Deserialize)]
+pub struct HumanPage { before:Option<String> }
+/// A bounded cached human index. Discovery and message reads remain separate operations.
+pub async fn human_list(State(c):State<Arc<Config>>,h:HeaderMap,Query(page):Query<HumanPage>)->Result<Json<Value>> {
+    check(&h,&c)?;
+    let before=match page.before {Some(raw)=>raw.parse::<i64>().ok().filter(|n|*n>0).ok_or_else(||fail("Invalid human cursor"))?,None=>i64::MAX};
+    let sources=sources_config()?.into_iter().filter(|s|s["kind"]=="human").map(|s|s["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let db=db(&c)?;
+    let mut rows=human_index(&db,&sources,before)?;
+    let more=rows.len()>50;rows.truncate(50);
+    let next=if more {rows.last().map(|(row,_)|row.to_string())}else{None};
+    let values=rows.iter().map(|(_,id)|{let row=conversation(&db,id)?;if row["kind"]!="human"{return Err(fail("Source changed"))};Ok(row)}).collect::<Result<Vec<_>>>()?;
+    Ok(Json(json!({"conversations":values,"nextCursor":next})))
+}
+fn human_index(db:&Connection,sources:&[String],before:i64)->Result<Vec<(i64,String)>> {
+    if sources.is_empty(){return Ok(vec![])}
+    if sources.len()>500{return Err(fail("Too many human sources"))}
+    let placeholders=vec!["?";sources.len()].join(",");
+    let sql=format!("SELECT rowid,id FROM chat_conversations WHERE rowid<? AND source IN ({placeholders}) ORDER BY rowid DESC LIMIT 51");
+    let values=std::iter::once(rusqlite::types::Value::Integer(before)).chain(sources.iter().cloned().map(rusqlite::types::Value::Text));
+    let mut q=db.prepare(&sql).map_err(fail)?;
+    let rows=q.query_map(rusqlite::params_from_iter(values),|r|Ok((r.get(0)?,r.get(1)?))).map_err(fail)?.collect::<std::result::Result<Vec<_>,_>>().map_err(fail)?;
+    Ok(rows)
+}
+
 pub async fn create(
     State(c): State<Arc<Config>>,
     h: HeaderMap,
@@ -688,4 +728,20 @@ pub async fn interrupt(
         conv["target"].clone(),
     );
     Ok(Json(call(&c, &s, "interruptOperation", json!(args)).await?))
+}
+
+#[cfg(test)]
+mod human_broker_index_tests {
+ use super::*;
+ #[test]
+ fn large_mixed_directory_has_bounded_human_pages_and_stable_cursors(){
+  let db=Connection::open_in_memory().unwrap();db.execute_batch("CREATE TABLE chat_conversations(id TEXT PRIMARY KEY,source TEXT,target TEXT,title TEXT)").unwrap();
+  for n in 0..5000 {db.execute("INSERT INTO chat_conversations VALUES(?,?,?,?)",params![n.to_string(),if n%10==0{"human"}else{"agent"},"target","title"]).unwrap();}
+  let sources=vec!["human".to_owned()];let first=human_index(&db,&sources,i64::MAX).unwrap();assert_eq!(51,first.len());assert!(first.iter().all(|(_,id)|id.parse::<i32>().unwrap()%10==0));
+  let next=human_index(&db,&sources,first[49].0).unwrap();assert_eq!(51,next.len());assert!(next.iter().all(|(row,_)|*row<first[49].0));assert!(human_index(&db,&[],i64::MAX).unwrap().is_empty());
+ }
+ #[test]
+ fn stale_or_partial_dataset_conditions_fail_before_chat_dispatch(){let identity=json!({"datasetId":"dataset","generation":"current"});let mut h=HeaderMap::new();assert!(dataset_condition(&h,&identity).is_ok());h.insert("x-pocket-dataset","dataset".parse().unwrap());assert!(dataset_condition(&h,&identity).is_err());h.insert("x-pocket-generation","current".parse().unwrap());assert!(dataset_condition(&h,&identity).is_ok());h.insert("x-pocket-generation","restored".parse().unwrap());assert_eq!(StatusCode::CONFLICT,dataset_condition(&h,&identity).unwrap_err().0);}
+ #[test]
+ fn source_ids_are_bound_parameters(){let db=Connection::open_in_memory().unwrap();db.execute_batch("CREATE TABLE chat_conversations(id TEXT,source TEXT);INSERT INTO chat_conversations VALUES('one','human')").unwrap();assert!(human_index(&db,&["human') OR 1=1 --".into()],i64::MAX).unwrap().is_empty());}
 }
