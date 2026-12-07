@@ -85,7 +85,7 @@ pub(crate) fn dataset_check(h:&HeaderMap,c:&Config)->Result<()> {
 fn human_source_condition(h:&HeaderMap,s:&Value)->Result<()> {
  let source=h.get("x-pocket-human-source");let connection=h.get("x-pocket-human-connection");
  if source.is_none()&&connection.is_none(){return Ok(())}
- if s["kind"]!="human"||agent::is_source(s)||source.and_then(|v|v.to_str().ok())!=s["id"].as_str()||connection.and_then(|v|v.to_str().ok())!=s["connection"].as_str(){return Err((StatusCode::FORBIDDEN,"chat_human_source_changed".into()))}
+ if s["kind"]!="human"||s["enabled"]==false||agent::is_source(s)||source.and_then(|v|v.to_str().ok())!=s["id"].as_str()||connection.and_then(|v|v.to_str().ok())!=s["connection"].as_str(){return Err((StatusCode::FORBIDDEN,"chat_human_source_changed".into()))}
  Ok(())
 }
 /// Optional for legacy clients; the human broker supplies both on every scoped request.
@@ -600,6 +600,7 @@ pub async fn messages(
     let conv = conversation(&db(&c)?, &id)?;
     let s = source(conv["sourceId"].as_str().unwrap())?;
     human_source_condition(&h,&s)?;
+    if s["enabled"]==false{return Err((StatusCode::FORBIDDEN,"chat_source_unavailable".into()))}
     if agent::is_source(&s) { return Err((StatusCode::CONFLICT,"use_hermes_agent_history_api".into())); }
     if s["contract"] == true {
         return crate::common_chat::messages(&c, &s, &conv, &q)
@@ -775,7 +776,7 @@ mod human_broker_index_tests {
   let _cleanup=Cleanup{dir:dir.clone(),old:std::env::var_os("POCKET_CHAT_SOURCES")};std::env::set_var("POCKET_CHAT_SOURCES",&file);
   let config=Arc::new(Config{admin_proxy_key:String::new(),admin_users:vec![],public_url:String::new(),calendar_lock:tokio::sync::Mutex::new(()),live:crate::live::Runtime::new(),db:dir.join("fixture.sqlite").to_string_lossy().into_owned(),key:"fixture".into(),sprint_worker_key:String::new(),switchboard:String::new(),switchboard_token:String::new()});
   let mut h=HeaderMap::new();h.insert("authorization","Bearer fixture".parse().unwrap());h.insert("x-pocket-human-source","people".parse().unwrap());h.insert("x-pocket-human-connection","trusted".parse().unwrap());
-  for changed in [json!({"id":"people","connection":"other","kind":"human","label":"Changed"}),json!({"id":"people","connection":"trusted","kind":"agent","label":"Agent","transport":"hermes-rest-v1","profile":"pda","backendId":"fixture"})]{
+  for changed in [json!({"id":"people","connection":"trusted","kind":"human","label":"Disabled","enabled":false}),json!({"id":"people","connection":"other","kind":"human","label":"Changed"}),json!({"id":"people","connection":"trusted","kind":"agent","label":"Agent","transport":"hermes-rest-v1","profile":"pda","backendId":"fixture"})]{
    std::fs::write(&file,json!([changed]).to_string()).unwrap();
    assert_eq!("chat_human_source_changed",create(State(config.clone()),h.clone(),Json(json!({"sourceId":"people","target":"target"}))).await.unwrap_err().1);
    assert_eq!("chat_human_source_changed",discover(State(config.clone()),h.clone(),Path("people".into()),Query(serde_json::from_value(json!({})).unwrap())).await.unwrap_err().1);
