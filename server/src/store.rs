@@ -15,7 +15,8 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-const REPOS: [&str; 2] = ["pocket-office-launcher", "pocket-office-freecell"];
+const CHAT_REPO: &str = "pocket-office-chat";
+const REPOS: [&str; 3] = ["pocket-office-launcher", "pocket-office-freecell", CHAT_REPO];
 const FRESH: Duration = Duration::from_secs(15 * 60);
 const STALE: Duration = Duration::from_secs(7 * 86400);
 const MAX_BODY: usize = 1024 * 1024;
@@ -438,6 +439,8 @@ mod tests {
                                 .into_response(),
                             5 => (StatusCode::NOT_FOUND, [("x-github-request-id", "fixture")])
                                 .into_response(),
+                            6 if repo == CHAT_REPO => StatusCode::NOT_FOUND.into_response(),
+                            6 => Json(release(&repo)).into_response(),
                             _ => unreachable!(),
                         }
                     }
@@ -492,7 +495,7 @@ mod tests {
         let (response, first, second) = tokio::join!(auth, store.catalog(), store.catalog());
         assert_eq!(response.unwrap().status(), StatusCode::OK);
         assert_eq!(first, second);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), REPOS.len());
 
         async fn expire(store: &Store, age: Duration) {
             let mut cache = store.cache.lock().await;
@@ -514,18 +517,19 @@ mod tests {
         expire(&store, FRESH).await;
         phase.store(1, Ordering::SeqCst);
         assert_eq!(store.catalog().await, first);
-        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert_eq!(calls.load(Ordering::SeqCst), 2 * REPOS.len());
 
         expire(&store, FRESH).await;
         phase.store(2, Ordering::SeqCst);
         let denied = store.catalog().await;
         assert_eq!(denied["releases"][REPOS[0]]["issue"], "permission");
+        assert_eq!(denied["releases"][CHAT_REPO]["issue"], "permission");
         assert_eq!(
             denied["releases"][REPOS[0]]["release"],
             first["releases"][REPOS[0]]["release"]
         );
         assert!(denied["retryAfter"].is_null());
-        assert_eq!(calls.load(Ordering::SeqCst), 6);
+        assert_eq!(calls.load(Ordering::SeqCst), 3 * REPOS.len());
 
         expire(&store, FRESH).await;
         phase.store(3, Ordering::SeqCst);
@@ -533,7 +537,7 @@ mod tests {
         assert_eq!(limited["releases"][REPOS[1]]["issue"], "rate-limit");
         assert!((3599..=3600).contains(&limited["retryAfter"].as_u64().unwrap()));
         store.catalog().await;
-        assert_eq!(calls.load(Ordering::SeqCst), 7);
+        assert_eq!(calls.load(Ordering::SeqCst), 3 * REPOS.len() + 1);
 
         expire(&store, STALE).await;
         phase.store(4, Ordering::SeqCst);
@@ -555,6 +559,20 @@ mod tests {
             cold["releases"][REPOS[0]],
             json!({"release": null, "issue": null})
         );
+        assert_eq!(
+            cold["releases"][CHAT_REPO],
+            json!({"release": null, "issue": null})
+        );
+        store.cache.lock().await.entries.clear();
+        phase.store(6, Ordering::SeqCst);
+        let restricted = store.catalog().await;
+        assert_eq!(
+            restricted["releases"][CHAT_REPO],
+            json!({"issue": "permission"})
+        );
+        for repo in ["pocket-office-launcher", "pocket-office-freecell"] {
+            assert!(restricted["releases"][repo]["release"].is_object());
+        }
         task.abort();
         std::fs::remove_file(db_path).unwrap();
     }
